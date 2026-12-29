@@ -7,25 +7,13 @@ Production-oriented Python starter for **asynchronous AI/LLM pipelines** with **
 ## Async Execution Lifecycle
 
 ```mermaid
-sequenceDiagram
-  participant Client
-  participant API as FastAPI (/api/v1/jobs)
-  participant Store as Redis JobStore
-  participant Worker as Async Worker
-  participant LLM as ModelProvider
-
-  Client->>API: POST /api/v1/jobs (Idempotency-Key)
-  API->>Store: Check idempotency key -> Save QUEUED -> RPUSH queue
-  API-->>Client: 202 Accepted (job_id, status: QUEUED)
-  Worker->>Store: BLPOP queue -> Mark RUNNING
-  Worker->>LLM: generate_structured(request) (up to 2 attempts)
-  alt Valid Pydantic v2 StructuredInsight
-    Worker->>Store: Save COMPLETED + result
-  else ValidationError / Provider Failure
-    Worker->>Store: Run DeterministicFallbackProvider -> Save FALLBACK_COMPLETED
-  end
-  Client->>API: GET /api/v1/jobs/{job_id}
-  API-->>Client: 200 OK (status, result, used_fallback)
+flowchart LR
+    Client([Client]) --> API[FastAPI / api.py]
+    API --> Store[(Job Store<br/>store.py)]
+    Worker[Background Worker<br/>worker.py] --> Store
+    Worker --> Proc[LLM Processor<br/>processor.py]
+    Proc --> Store
+    Client -. Poll Job Status .-> API
 ```
 
 ## Reliability Features
@@ -91,15 +79,17 @@ mypy src tests
 pytest -v
 ```
 
-## LUNAYR Reference Stack
-
-| Repository | Purpose | Stack |
-|---|---|---|
-| [`async-llm-worker-kit`](https://github.com/lunayr-studio/async-llm-worker-kit) | Async AI workers with Pydantic fallbacks | Python, FastAPI, Redis |
-| [`spring-nextjs-lockstep`](https://github.com/lunayr-studio/spring-nextjs-lockstep) | Contract-first SaaS with CI drift gate | Java 21, Spring Boot 3, Next.js 15 |
-| [`angular-spring-enterprise-starter`](https://github.com/lunayr-studio/angular-spring-enterprise-starter) | Enterprise B2B portals &amp; ERPs | Java 21, Spring Boot 3, Angular 19 |
-| [`playwright-release-gate`](https://github.com/lunayr-studio/playwright-release-gate) | Pre-deploy visual, SEO &amp; a11y CI gate | TypeScript, Playwright, GitHub Actions |
-
 ## License
 
 MIT - [LUNAYR Studio](https://lunayr.fr)
+
+## Lunayr Studio Reference Stack
+
+Part of the open-source engineering portfolio maintained by [Lunayr Studio](https://lunayr.fr):
+
+| Repository | Stack | Focus |
+| :--- | :--- | :--- |
+| [`spring-nextjs-lockstep`](https://github.com/lunayr-studio/spring-nextjs-lockstep) | Java 21 · Spring Boot · Next.js · OpenAPI | Type-safe full-stack contract sync & drift prevention |
+| [`angular-spring-enterprise-starter`](https://github.com/lunayr-studio/angular-spring-enterprise-starter) | Java 21 · Spring Boot 3.4 · Angular | Enterprise patterns: RFC 7807 `ProblemDetail`, MDC correlation IDs, HTTP interceptors |
+| [`playwright-release-gate`](https://github.com/lunayr-studio/playwright-release-gate) | TypeScript · Playwright · GitHub Actions | Reusable CI release gate for `a11y`, `layout`, `links`, and `seo` |
+| [`async-llm-worker-kit`](https://github.com/lunayr-studio/async-llm-worker-kit) | Python · Async Worker · Docker | Queue-backed asynchronous LLM job processing with decoupled API & worker |
