@@ -37,6 +37,7 @@ def test_idempotent_submission_and_processing() -> None:
     assert first.json()["job_id"] == second.json()["job_id"]
 
     job_id = store.dequeue()
+    assert job_id is not None
     assert job_id == first.json()["job_id"]
 
     processor = ResilientJobProcessor(store=store, primary_provider=ValidProvider())
