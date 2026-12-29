@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Protocol, cast
 
 from redis import Redis
 
@@ -59,7 +59,7 @@ class RedisJobStore:
             self._client.setex(f"worker_kit:idem:{record.idempotency_key}", self._ttl, record.job_id)
 
     def get(self, job_id: str) -> JobRecord | None:
-        raw = self._client.get(f"worker_kit:job:{job_id}")
+        raw = cast("str | bytes | None", self._client.get(f"worker_kit:job:{job_id}"))
         if not raw:
             return None
         return JobRecord.model_validate_json(raw)
@@ -75,7 +75,7 @@ class RedisJobStore:
         self._client.rpush(self.QUEUE_KEY, job_id)
 
     def dequeue(self, timeout_s: int = 2) -> str | None:
-        item = self._client.blpop(self.QUEUE_KEY, timeout=timeout_s)
+        item = cast("tuple[bytes, bytes] | None", self._client.blpop([self.QUEUE_KEY], timeout=timeout_s))
         if not item:
             return None
         _, raw_id = item

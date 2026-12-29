@@ -1,43 +1,51 @@
 # async-llm-worker-kit
 
-Production-oriented Python 3.12 starter for **asynchronous AI/LLM pipelines** with **Redis queues**, **idempotency keys**, **strict Pydantic v2 output validation**, and **deterministic fallback workers**.
+Production-oriented Python starter for **asynchronous AI/LLM pipelines** with **Redis queues**, **idempotency keys**, **strict Pydantic v2 output validation**, and **deterministic fallback workers**.
 
 ---
 
-## Why This Pattern
+## Async Execution Lifecycle
 
-Bolting an LLM call directly onto a synchronous HTTP handler causes request timeouts, duplicate billable runs on client retries, and silent schema drift when a model returns malformed JSON.
+```mermaid
+sequenceDiagram
+  participant Client
+  participant API as FastAPI (/api/v1/jobs)
+  participant Store as Redis JobStore
+  participant Worker as Async Worker
+  participant LLM as ModelProvider
 
-`async-llm-worker-kit` decouples ingestion from execution:
-
-```text
-POST /api/v1/jobs (Idempotency-Key)
-   │
-   ▼
-[ FastAPI ] ──(dedup & enqueue)──▶ [ Redis Queue ] ──▶ [ Async Worker ]
-                                                             │
-                                                Pydantic v2 Validation
-                                                   ├── valid ──▶ COMPLETED
-                                                   └── invalid ─▶ Deterministic Fallback
+  Client->>API: POST /api/v1/jobs (Idempotency-Key)
+  API->>Store: Check idempotency key -> Save QUEUED -> RPUSH queue
+  API-->>Client: 202 Accepted (job_id, status: QUEUED)
+  Worker->>Store: BLPOP queue -> Mark RUNNING
+  Worker->>LLM: generate_structured(request) (up to 2 attempts)
+  alt Valid Pydantic v2 StructuredInsight
+    Worker->>Store: Save COMPLETED + result
+  else ValidationError / Provider Failure
+    Worker->>Store: Run DeterministicFallbackProvider -> Save FALLBACK_COMPLETED
+  end
+  Client->>API: GET /api/v1/jobs/{job_id}
+  API-->>Client: 200 OK (status, result, used_fallback)
 ```
 
-## Features
+## Reliability Features
 
-- **Idempotent Job Submission:** `Idempotency-Key` prevents duplicate queue entries on network retries.
-- **Strict Pydantic v2 Contracts:** Every model payload is validated against `StructuredInsight` before state transition.
-- **Deterministic Fallback Policy:** If a model provider raises an error or fails schema validation after retry, a deterministic fallback produces a safe, auditable result (`FALLBACK_COMPLETED`) instead of crashing the pipeline.
-- **Clean Store Abstraction:** `InMemoryJobStore` for zero-dependency unit tests and `RedisJobStore` for multi-worker production deployments.
+- **Idempotent Ingestion:** `Idempotency-Key` header deduplicates client retries via `RedisJobStore` / `InMemoryJobStore` before queuing.
+- **Bounded Retry + Deterministic Fallback:** `ResilientJobProcessor` retries primary model generation once on `ValidationError` or runtime provider errors, then routes to `DeterministicFallbackProvider` (`FALLBACK_COMPLETED`) so jobs never stall or leave corrupt state.
+- **Strict Pydantic v2 Contracts:** Every output is validated against `StructuredInsight` (`summary`, `risk_level` enum, bounded `action_items`) before persistence.
+- **Graceful Shutdown &amp; TTL State:** `worker.py` handles `SIGINT`/`SIGTERM` cleanly, and Redis records expire automatically (`JOB_TTL_SECONDS`).
 
 ## Quickstart (Docker Compose)
 
 ```bash
+cp .env.example .env
 docker compose up --build
 ```
 
 - API &amp; Swagger UI: `http://localhost:8000/docs`
 - Healthcheck: `http://localhost:8000/api/v1/health`
 
-### Submit a Job
+### Sample Request &amp; Polling Response
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/jobs \
@@ -46,27 +54,51 @@ curl -X POST http://localhost:8000/api/v1/jobs \
   -d '{"topic": "API Contract Governance", "payload": "Service A and B share OpenAPI 3 specs."}'
 ```
 
-## Local Development &amp; Tests
+`202 Accepted`:
+
+```json
+{
+  "job_id": "8c5f2c4e-9c1b-4c5c-9c42-2f51290b2e1a",
+  "idempotency_key": "req-001",
+  "status": "QUEUED",
+  "used_fallback": false
+}
+```
+
+Polling `GET /api/v1/jobs/8c5f2c4e-9c1b-4c5c-9c42-2f51290b2e1a` returns `200 OK`:
+
+```json
+{
+  "job_id": "8c5f2c4e-9c1b-4c5c-9c42-2f51290b2e1a",
+  "status": "COMPLETED",
+  "used_fallback": false,
+  "result": {
+    "summary": "Validated insight for API Contract Governance",
+    "risk_level": "LOW",
+    "action_items": ["Ship schema contract"]
+  }
+}
+```
+
+## Local Development &amp; Verification
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest
+ruff check src tests
+mypy src tests
+pytest -v
 ```
 
-## Project Structure
+## LUNAYR Reference Stack
 
-```text
-src/worker_kit/
-  api.py        # FastAPI endpoints (/api/v1/jobs, /api/v1/health)
-  processor.py  # ModelProvider protocol, Pydantic validation, deterministic fallback
-  schemas.py    # Strict Pydantic v2 contracts and job status enum
-  store.py      # JobStore protocol (InMemoryJobStore + RedisJobStore)
-  worker.py     # Async Redis queue consumer loop
-tests/
-  test_processor_and_api.py
-```
+| Repository | Purpose | Stack |
+|---|---|---|
+| [`async-llm-worker-kit`](https://github.com/lunayr-studio/async-llm-worker-kit) | Async AI workers with Pydantic fallbacks | Python, FastAPI, Redis |
+| [`spring-nextjs-lockstep`](https://github.com/lunayr-studio/spring-nextjs-lockstep) | Contract-first SaaS with CI drift gate | Java 21, Spring Boot 3, Next.js 15 |
+| [`angular-spring-enterprise-starter`](https://github.com/lunayr-studio/angular-spring-enterprise-starter) | Enterprise B2B portals &amp; ERPs | Java 21, Spring Boot 3, Angular 19 |
+| [`playwright-release-gate`](https://github.com/lunayr-studio/playwright-release-gate) | Pre-deploy visual, SEO &amp; a11y CI gate | TypeScript, Playwright, GitHub Actions |
 
 ## License
 
